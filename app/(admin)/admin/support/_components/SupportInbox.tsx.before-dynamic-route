@@ -1,0 +1,165 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import ConversationList from "./ConversationList";
+import SupportChatView from "./SupportChatView";
+import { adminSupportService } from "../_services/admin-support.service";
+import type {
+  AdminSupportConversation,
+  AdminSupportMessage,
+  SupportChatFilter,
+} from "../_types/admin-support.types";
+
+export default function SupportInbox() {
+  const [conversations, setConversations] = useState<AdminSupportConversation[]>([]);
+  const [selectedConversation, setSelectedConversation] =
+    useState<AdminSupportConversation | null>(null);
+  const [messages, setMessages] = useState<AdminSupportMessage[]>([]);
+  const [filter, setFilter] = useState<SupportChatFilter>("all");
+  const [query, setQuery] = useState("");
+  const [counts, setCounts] = useState({ all: 0, unread: 0 });
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const [items, nextCounts] = await Promise.all([
+        adminSupportService.getConversations(filter, query),
+        adminSupportService.getCounts(),
+      ]);
+
+      setConversations(items);
+      setCounts(nextCounts);
+    } catch {
+      setError("دریافت گفتگوها با مشکل مواجه شد.");
+    } finally {
+      setLoading(false);
+    }
+  }, [filter, query]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const openConversation = async (id: string) => {
+    try {
+      const conversation = await adminSupportService.getConversation(id);
+      if (!conversation) return;
+
+      const readConversation = await adminSupportService.markAsRead(id);
+      const updatedConversation = readConversation ?? conversation;
+
+      setSelectedConversation(updatedConversation);
+      setMessages(updatedConversation.messages);
+      setConversations((current) =>
+        current.map((item) =>
+          item.id === id ? updatedConversation : item,
+        ),
+      );
+
+      const nextCounts = await adminSupportService.getCounts();
+      setCounts(nextCounts);
+    } catch {
+      setError("باز کردن گفتگو با مشکل مواجه شد.");
+    }
+  };
+
+  const closeConversation = () => {
+    setSelectedConversation(null);
+    setMessages([]);
+    void refresh();
+  };
+
+  const sendMessage = async (text: string) => {
+    if (!selectedConversation || !text.trim() || sending) return;
+
+    setSending(true);
+
+    try {
+      const updated = await adminSupportService.sendMessage(
+        selectedConversation.id,
+        text,
+      );
+
+      if (!updated) return;
+
+      setSelectedConversation(updated);
+      setMessages(updated.messages);
+
+      setConversations((current) =>
+        current
+          .map((item) =>
+            item.id === updated.id ? updated : item,
+          )
+          .sort(
+            (a, b) =>
+              new Date(b.lastMessageAt).getTime() -
+              new Date(a.lastMessageAt).getTime(),
+          ),
+      );
+
+      const nextCounts = await adminSupportService.getCounts();
+      setCounts(nextCounts);
+    } catch {
+      setError("ارسال پیام انجام نشد. دوباره تلاش کنید.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const content = useMemo(() => {
+    if (selectedConversation) {
+      return (
+        <SupportChatView
+          conversation={selectedConversation}
+          messages={messages}
+          onSend={sendMessage}
+          onBack={closeConversation}
+          sending={sending}
+        />
+      );
+    }
+
+    return (
+      <ConversationList
+        conversations={conversations}
+        filter={filter}
+        onFilterChange={setFilter}
+        onSelect={openConversation}
+        query={query}
+        onQueryChange={setQuery}
+        counts={counts}
+        loading={loading}
+        error={error}
+        onRetry={() => void refresh()}
+      />
+    );
+  }, [
+    selectedConversation,
+    messages,
+    sending,
+    conversations,
+    filter,
+    query,
+    counts,
+    loading,
+    error,
+    refresh,
+  ]);
+
+  return (
+    <main
+      className={
+        selectedConversation
+          ? "flex h-[100dvh] min-h-[420px] w-full min-w-0 max-w-full flex-col overflow-hidden rounded-none bg-[#091426] p-0 lg:h-[calc(100dvh-32px)] lg:-mb-6 lg:rounded-[28px]"
+          : "flex h-auto min-h-[100dvh] w-full min-w-0 max-w-full flex-col overflow-visible rounded-none bg-[#091426] p-0 lg:h-[calc(100dvh-32px)] lg:min-h-0 lg:-mb-6 lg:overflow-hidden lg:rounded-[28px]"
+      }
+    >
+      {content}
+    </main>
+  );
+}

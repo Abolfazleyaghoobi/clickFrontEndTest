@@ -1,0 +1,1618 @@
+# CLICK UNIVERSITY
+# Backend Development Specification
+### مستند فنی نیازمندی‌های بک‌اند، طراحی دیتابیس و API
+
+**Project:** Click University  
+**Document:** Backend Technical Requirements  
+**Scope:** User Profile, Study Desk, Project Submissions, Conference Submissions, Admin Review  
+**Source:** Existing Frontend Architecture + `backend.txt`
+
+---
+
+# 1. مقدمه و هدف پروژه
+
+هدف این مستند، تعریف دقیق نیازمندی‌های بک‌اند Click University بر اساس ساختار و رفتار فعلی فرانت‌اند است.
+
+بک‌اند باید به شکلی طراحی شود که تمام قابلیت‌های زیر را پشتیبانی کند:
+
+1. مدیریت حساب کاربری و اطلاعات پروفایل
+2. مدیریت پروژه‌های نمایشی کاربران
+3. مدیریت دستاوردها و گواهینامه‌ها
+4. مدیریت توکن اتصال حساب
+5. مدیریت درخواست‌های ارتقای موجودی استپ
+6. مدیریت میز مطالعه (Study Desk)
+7. ثبت و بررسی پروژه‌های آموزشی
+8. ثبت و بررسی کنفرانس‌های آموزشی
+9. مدیریت کاربران و درخواست‌ها از پنل ادمین
+10. محاسبه پیشرفت آموزشی، XP و سطح کاربران
+
+**اصل مهم توسعه:**
+
+ساختار دیتابیس و APIها باید با نیاز واقعی فرانت‌اند مطابقت داشته باشند. از ایجاد فیلدها، وضعیت‌ها یا قابلیت‌هایی که در فرانت‌اند تعریف نشده‌اند، بدون هماهنگی خودداری شود.
+
+قبل از شروع پیاده‌سازی، این مستند باید با `backend.txt` و ساختار فعلی پروژه تطبیق داده شود. هرگونه تناقض باید پیش از ایجاد Migration مشخص و تعیین تکلیف شود.
+
+---
+
+# 2. مدل کاربر (User Model)
+
+## 2.1. اطلاعات هویتی
+
+هر کاربر هنگام ثبت‌نام با اطلاعات زیر ایجاد می‌شود:
+
+| Field | Type | Description |
+|---|---|---|
+| id | BIGINT | شناسه یکتای کاربر |
+| username | VARCHAR(24) | نام کاربری یکتا |
+| phone | VARCHAR(11) | شماره موبایل یکتا |
+| password_hash | VARCHAR(255) | هش رمز عبور |
+
+قوانین ثبت‌نام:
+
+- `username` باید یکتا باشد.
+- `phone` باید یکتا و دقیقاً ۱۱ رقم باشد.
+- شماره موبایل باید به فرمت `09xxxxxxxxx` نرمال‌سازی شود.
+- اعداد فارسی و عربی باید پیش از اعتبارسنجی به اعداد انگلیسی تبدیل شوند.
+- رمز عبور هرگز نباید به شکل متن ساده ذخیره شود.
+- برای هش رمز عبور از Argon2id یا bcrypt استفاده شود.
+
+قانون اعتبارسنجی username:
+
+```regex
+^[a-zA-Z0-9_.]{3,24}$
+```
+
+نکته: در نسخه قبلی `backend.txt` محدودیت username برابر ۱۲ کاراکتر تعریف شده بود. با توجه به اعتبارسنجی فعلی فرانت‌اند، مقدار پیشنهادی ۲۴ کاراکتر است. این تغییر باید در دیتابیس و بک‌اند اعمال شود.
+
+## 2.2. اطلاعات سیستمی کاربر
+
+فیلدهای زیر توسط سیستم مدیریت می‌شوند و کاربر اجازه تغییر مستقیم آن‌ها را ندارد:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| role | ENUM | user | نقش کاربر |
+| status | ENUM | active | وضعیت حساب |
+| level | INT UNSIGNED | 1 | سطح کاربر |
+| xp | INT UNSIGNED | 0 | امتیاز تجربه |
+| xp_to_next_level | INT UNSIGNED | 1000 | XP موردنیاز سطح بعد |
+| step_balance | INT UNSIGNED | 0 | موجودی استپ |
+| created_at | TIMESTAMP | CURRENT_TIMESTAMP | زمان ثبت‌نام |
+| updated_at | TIMESTAMP | CURRENT_TIMESTAMP | آخرین تغییر |
+| last_active_at | TIMESTAMP NULL | NULL | آخرین فعالیت |
+| deleted_at | TIMESTAMP NULL | NULL | زمان حذف نرم |
+
+مقادیر پیشنهادی:
+
+```text
+role:
+- user
+- admin
+
+status:
+- active
+- inactive
+- banned
+```
+
+نکته: وضعیت `inactive` باید از نظر رفتار ورود و دسترسی تعریف شود. وضعیت `banned` به معنای ممنوعیت دسترسی کاربر است.
+
+## 2.3. اطلاعاتی که هنگام ثبت‌نام وجود ندارند
+
+موارد زیر نباید به‌عنوان اطلاعات اجباری ثبت‌نام در نظر گرفته شوند:
+
+- email
+- first_name
+- last_name
+- full_name
+- avatar
+- banner
+- bio
+- address
+- birth_date
+
+این اطلاعات، در صورت نیاز، بعداً از طریق پروفایل تکمیل می‌شوند.
+
+## 2.4. قوانین دسترسی کاربر
+
+کاربر می‌تواند:
+
+- اطلاعات پروفایل خودش را ویرایش کند.
+- پروژه‌های نمایشی خودش را مدیریت کند.
+- دستاوردها و گواهینامه‌های خودش را مشاهده کند.
+- توکن اتصال حساب ایجاد یا لغو کند.
+- درخواست افزایش موجودی استپ ثبت کند.
+- استپ‌های مجاز را به میز مطالعه اضافه یا حذف کند.
+- پروژه و کنفرانس آموزشی ارسال کند.
+- وضعیت بررسی ارسال‌های خودش را مشاهده کند.
+- پروفایل عمومی سایر کاربران را مشاهده کند.
+
+کاربر اجازه ندارد:
+
+- role یا status خودش را تغییر دهد.
+- password_hash را مشاهده کند.
+- برای ارسال‌های خودش نمره تعیین کند.
+- پروژه یا کنفرانس خودش را تأیید کند.
+- feedback ادمین را تغییر دهد.
+- مستقیماً XP، level یا step_balance را تغییر دهد.
+- وضعیت بررسی پروژه یا کنفرانس را تغییر دهد.
+- ساختار دوره‌ها، مسیرها و استپ‌ها را تغییر دهد.
+
+---
+
+# 3. طراحی دیتابیس پروفایل
+
+## 3.1. جدول users
+
+جدول اصلی کاربران باید با فیلدهای زیر توسعه داده شود:
+
+```sql
+users
+-----
+id
+username
+phone
+password_hash
+role
+status
+level
+xp
+xp_to_next_level
+step_balance
+created_at
+updated_at
+last_active_at
+deleted_at
+```
+
+مقادیر پیشنهادی برای فیلدها:
+
+```sql
+level INT UNSIGNED NOT NULL DEFAULT 1,
+xp INT UNSIGNED NOT NULL DEFAULT 0,
+xp_to_next_level INT UNSIGNED NOT NULL DEFAULT 1000,
+step_balance INT UNSIGNED NOT NULL DEFAULT 0
+```
+
+`username` باید با حداکثر طول ۲۴ کاراکتر تعریف شود.
+
+## 3.2. جدول user_profiles
+
+اطلاعات تکمیلی و نمایشی کاربر در جدول جداگانه ذخیره شود.
+
+```sql
+user_profiles
+--------------
+id
+user_id
+display_name
+bio
+avatar_url
+banner_url
+created_at
+updated_at
+```
+
+| Field | Type | Constraint |
+|---|---|---|
+| id | BIGINT UNSIGNED | PRIMARY KEY |
+| user_id | BIGINT UNSIGNED | UNIQUE, FOREIGN KEY |
+| display_name | VARCHAR(60) | NULL |
+| bio | TEXT | NULL |
+| avatar_url | TEXT | NULL |
+| banner_url | TEXT | NULL |
+| created_at | TIMESTAMP | NOT NULL |
+| updated_at | TIMESTAMP | NOT NULL |
+
+رابطه:
+
+```text
+users 1 -------- 1 user_profiles
+```
+
+قوانین:
+
+- هر کاربر حداکثر یک پروفایل دارد.
+- ایجاد پروفایل خالی هنگام ثبت‌نام یا ایجاد خودکار در اولین درخواست پروفایل مجاز است.
+- `display_name` حداکثر ۶۰ کاراکتر باشد.
+- `bio` حداکثر ۳۰۰ کاراکتر باشد.
+- تصاویر باید از طریق سیستم آپلود مدیریت شوند.
+
+## 3.3. جدول account_tokens
+
+این جدول برای اتصال حساب کاربر به سرویس‌های خارجی، از جمله ربات تلگرام، استفاده می‌شود.
+
+```sql
+account_tokens
+--------------
+id
+user_id
+token_hash
+prefix
+label
+last_used_at
+revoked_at
+created_at
+expires_at
+```
+
+قوانین امنیتی:
+
+1. توکن با استفاده از مولد تصادفی امن ایجاد شود.
+2. حداقل ۳۲ بایت تصادفی داشته باشد.
+3. ساختار پیشنهادی توکن:
+
+```text
+tuv_<random_secure_string>
+```
+
+4. توکن خام با HMAC-SHA256 و یک کلید محرمانه سمت سرور هش شود.
+5. فقط هش توکن در دیتابیس ذخیره شود.
+6. توکن خام فقط یک بار و در پاسخ ایجاد توکن برگردانده شود.
+7. در درخواست GET هیچ‌وقت توکن خام برگردانده نشود.
+8. با revoke شدن توکن، مقدار `revoked_at` ثبت شود.
+9. توکن revoke شده دیگر قابل استفاده نباشد.
+
+پاسخ GET باید فقط شامل اطلاعات غیرحساس باشد:
+
+```json
+{
+  "id": "token_id",
+  "prefix": "tuv_ab12",
+  "label": "Telegram Bot",
+  "lastUsedAt": null,
+  "revokedAt": null,
+  "createdAt": "2026-11-06T12:00:00.000Z",
+  "expiresAt": null
+}
+```
+
+## 3.4. جداول دستاوردها
+
+### achievement_definitions
+
+تعریف دستاوردهای قابل دریافت در سیستم:
+
+```sql
+achievement_definitions
+-----------------------
+id
+key
+title
+description
+icon_key
+condition_type
+condition_value
+is_active
+created_at
+```
+
+نمونه:
+
+```text
+key: first_lesson
+title: اولین درس
+description: اولین استپ آموزشی خود را تکمیل کردی.
+icon_key: academic_cap
+condition_type: step_completed_count
+condition_value: 1
+```
+
+### user_achievements
+
+دستاوردهای دریافت‌شده توسط کاربران:
+
+```sql
+user_achievements
+-----------------
+user_id
+achievement_id
+unlocked_at
+```
+
+کلید اصلی مرکب:
+
+```sql
+PRIMARY KEY (user_id, achievement_id)
+```
+
+قوانین:
+
+- هر دستاورد فقط یک بار به هر کاربر اعطا شود.
+- دستاوردها توسط سیستم و بر اساس شرایط تعریف‌شده فعال شوند.
+- کاربر اجازه اعطای دستاورد به خودش را ندارد.
+- تعریف دستاوردها باید از اطلاعات `MOCK_PROFILE` استخراج و Seed شود.
+
+## 3.5. جداول گواهینامه‌ها
+
+### certificate_types
+
+```sql
+certificate_types
+-----------------
+id
+key
+title
+icon_key
+color
+is_active
+```
+
+### user_certificates
+
+```sql
+user_certificates
+-----------------
+user_id
+certificate_type_id
+awarded_at
+source
+source_ref_id
+```
+
+رابطه:
+
+```text
+certificate_types 1 -------- N user_certificates
+users             1 -------- N user_certificates
+```
+
+مقادیر پیشنهادی `source`:
+
+```text
+path_completion
+admin_grant
+```
+
+قوانین:
+
+- گواهینامه با تکمیل مسیر آموزشی صادر می‌شود.
+- امکان اعطای دستی توسط ادمین وجود داشته باشد.
+- یک گواهینامه مشخص نباید دوبار به یک کاربر اعطا شود.
+- اطلاعات اولیه از `MOCK_PROFILE` استخراج و Seed شوند.
+
+## 3.6. جدول پروژه‌های نمایشی پروفایل
+
+این پروژه‌ها با پروژه‌های ارسالی برای استپ‌های آموزشی متفاوت هستند.
+
+```sql
+user_showcase_projects
+----------------------
+id
+user_id
+title
+description
+image_url
+href
+tags
+position
+created_at
+updated_at
+deleted_at
+```
+
+توضیحات:
+
+- `title`: عنوان پروژه
+- `description`: توضیحات
+- `image_url`: تصویر پروژه
+- `href`: لینک پروژه یا دمو
+- `tags`: آرایه‌ای از رشته‌ها در قالب JSON
+- `position`: ترتیب نمایش
+- `deleted_at`: حذف نرم در صورت نیاز محصول
+
+نمونه tags:
+
+```json
+["Next.js", "React", "Tailwind CSS"]
+```
+
+قوانین:
+
+- هر کاربر فقط پروژه‌های خودش را مدیریت می‌کند.
+- حذف و ویرایش پروژه باید با بررسی مالکیت انجام شود.
+- ترتیب نمایش با `position` مشخص شود.
+- API عمومی فقط پروژه‌های منتشرشده و حذف‌نشده را برگرداند.
+
+## 3.7. جدول درخواست ارتقای موجودی استپ
+
+```sql
+step_purchase_requests
+----------------------
+id
+user_id
+current_step_balance
+target_step_balance
+status
+admin_note
+reviewed_by
+reviewed_at
+created_at
+```
+
+مقادیر status:
+
+```text
+pending
+approved
+rejected
+```
+
+قوانین:
+
+- کاربر درخواست را ثبت می‌کند.
+- مقدار فعلی موجودی هنگام ثبت درخواست ذخیره می‌شود.
+- فقط ادمین مجاز به بررسی درخواست است.
+- در صورت تأیید، `users.step_balance` به مقدار تأییدشده تغییر می‌کند.
+- ثبت درخواست و تغییر موجودی باید در یک Transaction انجام شوند.
+- درخواست نباید دوبار اعمال شود.
+- `reviewed_by` شناسه ادمین بررسی‌کننده است.
+
+---
+
+# 4. طراحی دیتابیس Study Desk
+
+## 4.1. جدول user_step_progress
+
+این جدول وضعیت پیشرفت هر کاربر در هر استپ را نگهداری می‌کند.
+
+```sql
+user_step_progress
+------------------
+user_id
+step_id
+status
+progress_percent
+completed_at
+issue
+created_at
+updated_at
+```
+
+وضعیت‌های مجاز:
+
+```text
+locked
+active
+needs-work
+completed
+```
+
+| Field | Type |
+|---|---|
+| user_id | BIGINT UNSIGNED |
+| step_id | BIGINT UNSIGNED |
+| status | ENUM |
+| progress_percent | DECIMAL(5,2) |
+| completed_at | TIMESTAMP NULL |
+| issue | TEXT NULL |
+
+کلید اصلی:
+
+```sql
+PRIMARY KEY (user_id, step_id)
+```
+
+مهاجرت از ساختار قبلی:
+
+```text
+is_completed = TRUE  → completed
+is_completed = FALSE → active
+```
+
+نکته: `needs-work` باید در نتیجه رد شدن پروژه یا کنفرانس فعال شود و `locked` نیز از منطق دسترسی آموزشی به دست بیاید.
+
+## 4.2. توسعه جدول course_steps
+
+فیلدهای زیر باید به جدول `course_steps` اضافه شوند:
+
+```sql
+project_required BOOLEAN NOT NULL DEFAULT FALSE,
+requires_conference BOOLEAN NOT NULL DEFAULT FALSE,
+duration_seconds INT UNSIGNED NULL
+```
+
+توضیحات:
+
+- `project_required`: آیا ارسال پروژه برای این استپ الزامی است؟
+- `requires_conference`: آیا ارسال کنفرانس برای این استپ الزامی است؟
+- `duration_seconds`: مدت زمان استاندارد استپ بر حسب ثانیه.
+
+نمونه:
+
+```json
+{
+  "durationSeconds": 2700,
+  "projectRequired": true,
+  "requiresConference": false
+}
+```
+
+فرانت‌اند مسئول تبدیل مقدار ثانیه به نمایش فارسی است.
+
+## 4.3. جدول project_submissions
+
+این جدول برای ذخیره پروژه‌هایی است که کاربران برای استپ‌های آموزشی ارسال می‌کنند.
+
+```sql
+project_submissions
+-------------------
+id
+user_id
+step_id
+status
+is_active
+file_url
+file_name
+file_size_bytes
+file_mime_type
+feedback
+reviewed_by
+reviewed_at
+submitted_at
+created_at
+updated_at
+```
+
+وضعیت‌های مجاز:
+
+```text
+review
+approved
+rejected
+```
+
+قوانین ثبت پروژه:
+
+1. کاربر فقط `stepId` و فایل را ارسال می‌کند.
+2. وضعیت اولیه همیشه توسط سرور روی `review` قرار می‌گیرد.
+3. اطلاعات بررسی فقط توسط ادمین قابل تغییر است.
+4. کاربر نمی‌تواند `feedback`، `reviewed_by` یا `reviewed_at` را ارسال کند.
+5. در صورت ارسال مجدد، ارسال قبلی غیرفعال می‌شود.
+6. در هر زمان فقط یک ارسال فعال برای هر کاربر و استپ وجود داشته باشد.
+7. فایل روی دیسک یا Object Storage مانند S3 ذخیره شود.
+8. دیتابیس فقط اطلاعات فایل و URL آن را نگهداری کند.
+
+نکته مهم: محدودیت یک ارسال فعال باید در سطح دیتابیس یا با Transaction و قفل‌گذاری مناسب تضمین شود؛ صرفاً استفاده از `is_active` و یک Index معمولی برای جلوگیری از Race Condition کافی نیست.
+
+## 4.4. جدول conference_submissions
+
+این جدول اطلاعات اصلی کنفرانس‌های ارسالی کاربران را نگهداری می‌کند.
+
+```sql
+conference_submissions
+----------------------
+id
+user_id
+step_id
+status
+description
+is_active
+submitted_at
+score
+reviewed_by
+reviewed_at
+general_feedback
+approval_message
+created_at
+updated_at
+```
+
+وضعیت‌های مجاز:
+
+```text
+pending
+approved
+rejected
+```
+
+توضیحات:
+
+- `description`: توضیحات دانشجو
+- `score`: نمره کنفرانس از ۱ تا ۱۰
+- `general_feedback`: توضیحات کلی ادمین هنگام رد
+- `approval_message`: پیام ادمین هنگام تأیید
+- `reviewed_by`: شناسه ادمین بررسی‌کننده
+
+قوانین:
+
+- هنگام ثبت، status برابر `pending` باشد.
+- نمره در زمان ثبت اولیه NULL باشد.
+- کاربر اجازه تغییر اطلاعات بررسی را ندارد.
+- فقط یک کنفرانس فعال برای هر کاربر و استپ وجود داشته باشد.
+- ارسال جدید باید ارسال قبلی را غیرفعال کند.
+
+## 4.5. جدول conference_audios
+
+هر کنفرانس می‌تواند یک یا چند فایل صوتی داشته باشد.
+
+```sql
+conference_audios
+-----------------
+id
+conference_id
+url
+file_name
+size_bytes
+mime_type
+duration_seconds
+position
+created_at
+```
+
+رابطه:
+
+```text
+conference_submissions 1 -------- N conference_audios
+```
+
+قوانین:
+
+- حداقل یک فایل صوتی برای ارسال کنفرانس الزامی است.
+- فایل‌ها باید از نظر حجم، MIME و محتوای واقعی بررسی شوند.
+- ترتیب فایل‌ها با `position` مشخص شود.
+- اطلاعات فایل در دیتابیس و محتوای واقعی در Storage نگهداری شود.
+
+## 4.6. جدول conference_issues
+
+این جدول ایرادهای ثبت‌شده توسط ادمین هنگام رد کنفرانس را ذخیره می‌کند.
+
+```sql
+conference_issues
+-----------------
+id
+conference_id
+title
+description
+position
+created_at
+```
+
+هر کنفرانس ردشده باید حداقل یک ایراد معتبر داشته باشد.
+
+## 4.7. جدول conference_issue_images
+
+تصاویر مربوط به ایرادهای کنفرانس:
+
+```sql
+conference_issue_images
+-----------------------
+id
+issue_id
+url
+position
+created_at
+```
+
+رابطه:
+
+```text
+conference_issues 1 -------- N conference_issue_images
+```
+
+هر ایراد می‌تواند صفر یا چند تصویر داشته باشد.
+
+---
+
+# 5. قوانین تجاری بررسی پروژه و کنفرانس
+
+## 5.1. بررسی پروژه توسط ادمین
+
+ادمین می‌تواند پروژه را تأیید یا رد کند.
+
+### تأیید پروژه
+
+```text
+status = approved
+reviewed_by = current_admin_id
+reviewed_at = NOW()
+feedback = optional
+```
+
+### رد پروژه
+
+```text
+status = rejected
+reviewed_by = current_admin_id
+reviewed_at = NOW()
+feedback = rejection_reason
+```
+
+در صورت رد پروژه:
+
+- وضعیت استپ باید به `needs-work` تغییر کند.
+- پیام بازخورد برای کاربر قابل مشاهده باشد.
+- کاربر بتواند پروژه را مجدداً ارسال کند.
+
+در صورت تأیید پروژه، وضعیت استپ بر اساس سایر الزامات آموزشی آن استپ تعیین شود.
+
+## 5.2. بررسی کنفرانس توسط ادمین
+
+قوانین بررسی کنفرانس باید دقیقاً به شکل زیر اجرا شوند.
+
+### تأیید کنفرانس
+
+شرایط:
+
+- نمره اجباری باشد.
+- نمره بین ۷ تا ۱۰ باشد.
+- پیام تأیید اختیاری باشد.
+- هیچ ایراد فعالی برای نتیجه تأیید ثبت نشود.
+
+تغییرات:
+
+```text
+status = approved
+score = 7..10
+reviewed_by = current_admin_id
+reviewed_at = NOW()
+approval_message = optional
+general_feedback = NULL
+```
+
+### رد کنفرانس
+
+شرایط:
+
+- نمره اجباری باشد.
+- نمره بین ۱ تا ۶ باشد.
+- حداقل یک ایراد وجود داشته باشد.
+- عنوان و توضیحات هر ایراد اجباری باشند.
+- تصاویر ایراد اختیاری باشند.
+
+تغییرات:
+
+```text
+status = rejected
+score = 1..6
+reviewed_by = current_admin_id
+reviewed_at = NOW()
+general_feedback = optional
+```
+
+پس از رد:
+
+- استپ به وضعیت `needs-work` تغییر کند.
+- ایرادها و تصاویر آن‌ها برای کاربر نمایش داده شوند.
+- کاربر امکان ارسال مجدد داشته باشد.
+
+تمام عملیات بررسی باید Transaction باشند تا در صورت خطا، اطلاعات ناقص ذخیره نشوند.
+
+---
+
+# 6. منطق پیشرفت آموزشی و سیستم امتیازدهی
+
+## 6.1. تغییر وضعیت استپ
+
+وضعیت استپ فقط بر اساس قوانین آموزشی سیستم تعیین شود.
+
+نمونه رفتار:
+
+| Event | Result |
+|---|---|
+| شروع استپ | active |
+| تکمیل الزامات آموزشی | completed |
+| رد پروژه | needs-work |
+| رد کنفرانس | needs-work |
+| نرسیدن به شرایط دسترسی | locked |
+
+نکته: تأیید پروژه به‌تنهایی نباید همیشه به معنی تکمیل استپ باشد. اگر استپ به تکمیل درس یا کنفرانس نیز نیاز دارد، همه شرایط باید بررسی شوند.
+
+## 6.2. سیستم XP و Level
+
+XP و Level باید فقط از طریق رویدادهای معتبر سیستم تغییر کنند.
+
+رویدادهای پیشنهادی:
+
+- تکمیل استپ
+- تأیید پروژه
+- تأیید کنفرانس
+
+قوانین:
+
+- XP نباید مستقیماً توسط کاربر تغییر کند.
+- هر رویداد باید فقط یک بار پاداش بدهد.
+- محاسبه XP باید در سمت سرور انجام شود.
+- ارتقای Level زمانی انجام شود که XP به آستانه تعیین‌شده برسد.
+- مقدار XP و فرمول ارتقای Level باید در یک منبع مشخص و قابل تنظیم تعریف شود.
+
+پیشنهاد مهم: برای جلوگیری از دریافت XP تکراری، یک جدول `user_xp_transactions` یا مکانیزم Ledger ایجاد شود.
+
+ساختار پیشنهادی:
+
+```sql
+user_xp_transactions
+--------------------
+id
+user_id
+source_type
+source_id
+amount
+created_at
+```
+
+برای هر رویداد، یک شناسه یکتا یا Constraint مناسب در نظر گرفته شود تا پاداش تکراری ثبت نشود.
+
+---
+
+# 7. API Specification
+
+تمام Endpointهای این بخش باید دارای احراز هویت و مجوز مناسب باشند.
+
+پیشنهاد می‌شود پاسخ‌ها دارای ساختار یکسان باشند:
+
+```json
+{
+  "success": true,
+  "data": {},
+  "message": null
+}
+```
+
+در خطاها نیز کد HTTP مناسب و پیام قابل فهم برگردانده شود.
+
+## 7.1. API پروفایل
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/profile/me` | دریافت پروفایل کاربر فعلی |
+| PATCH | `/api/profile/me` | ویرایش اطلاعات پروفایل |
+| POST | `/api/profile/me/avatar` | آپلود آواتار |
+| POST | `/api/profile/me/banner` | آپلود بنر |
+| GET | `/api/profile/:username` | دریافت پروفایل عمومی |
+| GET | `/api/profile/me/projects` | دریافت پروژه‌های نمایشی |
+| POST | `/api/profile/me/projects` | افزودن پروژه |
+| PATCH | `/api/profile/me/projects/:id` | ویرایش پروژه |
+| DELETE | `/api/profile/me/projects/:id` | حذف پروژه |
+| GET | `/api/profile/me/certificates` | دریافت گواهینامه‌ها |
+| GET | `/api/profile/me/achievements` | دریافت دستاوردها |
+| GET | `/api/profile/me/account-tokens` | دریافت توکن‌ها |
+| POST | `/api/profile/me/account-tokens` | ساخت توکن |
+| DELETE | `/api/profile/me/account-tokens/:id` | لغو توکن |
+| POST | `/api/profile/step-purchase-requests` | ثبت درخواست ارتقای استپ |
+| GET | `/api/profile/step-purchase-requests` | مشاهده درخواست‌های ارتقا |
+
+### PATCH /api/profile/me
+
+نمونه Request:
+
+```json
+{
+  "displayName": "Mohammad Akbari",
+  "username": "mohammad_akbari",
+  "bio": "Frontend Developer"
+}
+```
+
+قوانین:
+
+- `displayName`: حداکثر ۶۰ کاراکتر و در صورت ارسال خالی نباشد.
+- `username`: بین ۳ تا ۲۴ کاراکتر و یکتا.
+- `bio`: حداکثر ۳۰۰ کاراکتر.
+- `avatarUrl` و `bannerUrl`: فقط URLهای معتبر داخلی که توسط سیستم آپلود ایجاد شده‌اند.
+- role، status، XP، Level و step_balance نباید از این Endpoint قابل تغییر باشند.
+
+### آپلود تصاویر
+
+```text
+POST /api/profile/me/avatar
+POST /api/profile/me/banner
+```
+
+Content-Type:
+
+```text
+multipart/form-data
+```
+
+فایل باید از نظر MIME واقعی، حجم، پسوند و محتوای تصویر اعتبارسنجی شود.
+
+## 7.2. API میز مطالعه
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/study-desk/steps` | دریافت استپ‌های میز مطالعه |
+| POST | `/api/study-desk/steps` | افزودن استپ |
+| DELETE | `/api/study-desk/steps/:stepId` | حذف استپ |
+| POST | `/api/study-desk/projects` | ارسال پروژه |
+| GET | `/api/study-desk/projects` | مشاهده پروژه‌های ارسالی |
+| POST | `/api/study-desk/conferences` | ارسال کنفرانس |
+| GET | `/api/study-desk/conferences` | مشاهده کنفرانس‌های ارسالی |
+
+## 7.3. API پنل ادمین
+
+### مدیریت کاربران
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/admin/users` | دریافت لیست کاربران |
+| PATCH | `/api/admin/users/:id/status` | تغییر وضعیت کاربر |
+| DELETE | `/api/admin/users/:id` | حذف نرم کاربر |
+
+### مدیریت پروژه‌ها
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/admin/projects` | لیست پروژه‌ها |
+| PATCH | `/api/admin/projects/:id/review` | بررسی و تعیین نتیجه |
+
+### مدیریت کنفرانس‌ها
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/admin/conferences` | لیست کنفرانس‌ها |
+| POST | `/api/admin/conferences/:id/approve` | تأیید کنفرانس |
+| POST | `/api/admin/conferences/:id/reject` | رد کنفرانس |
+
+### مدیریت درخواست‌های ارتقای استپ
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/admin/step-purchase-requests` | لیست درخواست‌ها |
+| PATCH | `/api/admin/step-purchase-requests/:id` | بررسی درخواست |
+
+تمام Endpointهای `/api/admin/*` باید فقط برای ادمین مجاز باشند.
+
+---
+
+# 8. ساختار پاسخ APIها
+
+## 8.1. GET /api/profile/me
+
+نمونه Response:
+
+```json
+{
+  "id": "123",
+  "username": "mohammad_akbari",
+  "phone": "09120000000",
+  "role": "user",
+  "status": "active",
+  "displayName": "Mohammad Akbari",
+  "bio": "Frontend Developer",
+  "avatarUrl": null,
+  "bannerUrl": null,
+  "level": 1,
+  "xp": 250,
+  "xpToNextLevel": 1000,
+  "stepBalance": 5,
+  "coursesCount": 4,
+  "completedCourses": 1,
+  "certificates": [],
+  "achievements": [],
+  "createdAt": "2026-11-06T12:00:00.000Z",
+  "lastActiveAt": null
+}
+```
+
+قوانین:
+
+- هیچ‌وقت password یا password_hash برگردانده نشود.
+- Session Token و Reset Token نباید در پاسخ باشند.
+- اطلاعات عمومی و خصوصی کاربر از هم تفکیک شوند.
+- شماره موبایل در پروفایل عمومی سایر کاربران نمایش داده نشود.
+
+## 8.2. GET /api/profile/:username
+
+پروفایل عمومی فقط شامل اطلاعات قابل نمایش باشد:
+
+- نام نمایشی
+- username
+- bio
+- avatar
+- banner
+- level
+- دستاوردها
+- گواهینامه‌ها
+- پروژه‌های نمایشی
+- آمار آموزشی مجاز
+
+اطلاعات خصوصی مانند phone، توکن‌ها و اطلاعات امنیتی نباید در این Endpoint برگردند.
+
+## 8.3. GET /api/profile/:username/projects
+
+نمونه:
+
+```json
+[
+  {
+    "id": "project_1",
+    "title": "Portfolio Website",
+    "description": "Personal portfolio built with Next.js",
+    "imageUrl": "/uploads/projects/portfolio.webp",
+    "tags": ["Next.js", "Tailwind CSS"],
+    "href": "https://example.com"
+  }
+]
+```
+
+## 8.4. GET /api/study-desk/steps
+
+نمونه:
+
+```json
+[
+  {
+    "id": "step_1",
+    "number": 1,
+    "title": "Introduction to HTML",
+    "course": "HTML Fundamentals",
+    "courseId": "course_1",
+    "durationSeconds": 2700,
+    "progress": 100,
+    "status": "completed",
+    "issue": null,
+    "projectRequired": true,
+    "projectStatus": "approved",
+    "conferenceStatus": "not-submitted"
+  }
+]
+```
+
+مقادیر مجاز:
+
+```text
+status:
+locked | active | needs-work | completed
+
+projectStatus:
+approved | review | rejected | null
+
+conferenceStatus:
+approved | pending | not-submitted
+```
+
+مقادیر باید از اطلاعات واقعی دیتابیس محاسبه شوند.
+
+## 8.5. GET /api/study-desk/projects
+
+نمونه:
+
+```json
+[
+  {
+    "id": "submission_1",
+    "step": "HTML Introduction",
+    "course": "HTML Fundamentals",
+    "submittedAt": "2026-11-06T12:00:00.000Z",
+    "status": "approved",
+    "feedback": null
+  }
+]
+```
+
+هنگام `review`، مقدار feedback بهتر است NULL باشد.
+
+## 8.6. GET /api/study-desk/conferences
+
+پاسخ باید شامل موارد زیر باشد:
+
+- شناسه کنفرانس
+- عنوان استپ و دوره
+- وضعیت بررسی
+- توضیحات کاربر
+- تاریخ ارسال
+- فایل‌های صوتی
+- نمره در صورت بررسی
+- پیام تأیید یا بازخورد رد
+- ایرادها و تصاویر مربوط به آن‌ها
+
+اطلاعات بررسی در وضعیت `pending` باید NULL باشد.
+
+## 8.7. GET /api/admin/conferences
+
+این Endpoint یکی از مهم‌ترین Endpointهای پنل مدیریت است.
+
+ساختار پیشنهادی:
+
+```json
+{
+  "items": [
+    {
+      "id": "conference_1",
+      "status": "pending",
+      "student": {
+        "name": "Mohammad Akbari",
+        "username": "mohammad_akbari"
+      },
+      "courseTitle": "Frontend Fundamentals",
+      "stepTitle": "HTML Introduction",
+      "description": "Conference description",
+      "submittedAt": "2026-11-06T12:00:00.000Z",
+      "audios": [
+        {
+          "id": "audio_1",
+          "url": "/uploads/audio/conference.mp3",
+          "name": "conference.mp3",
+          "size": 2048000,
+          "mimeType": "audio/mpeg",
+          "durationSeconds": 180
+        }
+      ],
+      "review": null
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "pageSize": 10
+}
+```
+
+در صورت بررسی شدن کنفرانس:
+
+```json
+{
+  "review": {
+    "status": "rejected",
+    "score": 4,
+    "reviewedAt": "2026-11-06T13:00:00.000Z",
+    "reviewerName": "Admin",
+    "generalFeedback": "The presentation needs improvement.",
+    "approvalMessage": null,
+    "issues": [
+      {
+        "id": "issue_1",
+        "title": "Insufficient explanation",
+        "description": "Some concepts were not explained clearly.",
+        "imageUrls": []
+      }
+    ]
+  }
+}
+```
+
+نکات:
+
+- `student.name` از `display_name` و در صورت NULL بودن از `username` ساخته شود.
+- `reviewerName` از JOIN جدول users و user_profiles به دست آید.
+- در حالت pending مقدار review برابر NULL باشد.
+- در حالت approved، آرایه issues خالی باشد.
+- در حالت rejected، اطلاعات ایرادها برگردانده شوند.
+- `size` بر حسب Byte و به صورت Number باشد.
+- `durationSeconds` بر حسب ثانیه و به صورت Number باشد.
+
+## 8.8. فیلتر و جستجوی کنفرانس‌ها
+
+Endpoint:
+
+```text
+GET /api/admin/conferences
+```
+
+Query Parameters:
+
+```text
+?page=1
+&pageSize=10
+&status=pending
+&search=mohammad
+```
+
+مقادیر status:
+
+```text
+pending
+approved
+rejected
+all
+```
+
+جستجو باید روی فیلدهای زیر انجام شود:
+
+- student name
+- student username
+- courseTitle
+- stepTitle
+- description
+
+صفحه‌بندی باید با `total`، `page` و `pageSize` انجام شود.
+
+---
+
+# 9. قوانین اعتبارسنجی و امنیت
+
+## 9.1. احراز هویت
+
+- تمام Endpointهای خصوصی باید Authentication داشته باشند.
+- کاربر فقط به اطلاعات متعلق به خودش دسترسی داشته باشد.
+- ادمین باید مجوز جداگانه داشته باشد.
+- احراز هویت نباید فقط بر اساس داده‌های ارسالی فرانت‌اند انجام شود.
+- Session Token و Reset Token باید به شکل امن مدیریت شوند.
+
+## 9.2. کنترل دسترسی
+
+موارد زیر فقط توسط سیستم یا ادمین قابل تغییر هستند:
+
+```text
+users.role
+users.status
+users.level
+users.xp
+users.xp_to_next_level
+users.step_balance
+
+project_submissions.status
+project_submissions.feedback
+project_submissions.reviewed_by
+project_submissions.reviewed_at
+
+conference_submissions.status
+conference_submissions.score
+conference_submissions.reviewed_by
+conference_submissions.reviewed_at
+```
+
+## 9.3. آپلود فایل
+
+فایل‌ها باید در Storage ذخیره شوند و فقط اطلاعات آن‌ها در دیتابیس قرار بگیرد.
+
+موارد ضروری:
+
+- محدودیت حجم
+- بررسی MIME واقعی فایل
+- بررسی پسوند
+- جلوگیری از آپلود فایل مخرب
+- نام‌گذاری امن فایل‌ها
+- جلوگیری از دسترسی غیرمجاز به فایل‌های خصوصی
+- استفاده از URL مناسب برای فایل‌های عمومی
+- اعتبارسنجی مالکیت فایل
+
+## 9.4. Rate Limiting
+
+حداقل برای Endpointهای زیر Rate Limit اعمال شود:
+
+```text
+POST /api/profile/me/account-tokens
+
+POST /api/study-desk/projects
+
+POST /api/study-desk/conferences
+```
+
+همچنین برای ورود، ثبت‌نام و سایر Endpointهای حساس محدودیت درخواست در نظر گرفته شود.
+
+## 9.5. Soft Delete
+
+برای کاربران از Soft Delete استفاده شود:
+
+```text
+deleted_at = CURRENT_TIMESTAMP
+```
+
+کاربر حذف‌شده نباید بتواند وارد سیستم شود.
+
+در تمام Queryهای مربوط به کاربران فعال، حذف‌شده‌ها فیلتر شوند.
+
+برای `user_showcase_projects`، `project_submissions` و `conference_submissions` نیز در صورت نیاز محصول، حذف نرم در نظر گرفته شود.
+
+---
+
+# 10. Indexها و بهینه‌سازی دیتابیس
+
+Indexهای پیشنهادی:
+
+```sql
+-- Users
+UNIQUE INDEX (username)
+UNIQUE INDEX (phone)
+INDEX (role)
+INDEX (status)
+INDEX (deleted_at)
+
+-- User Profiles
+UNIQUE INDEX (user_id)
+
+-- Account Tokens
+UNIQUE INDEX (token_hash)
+INDEX (user_id)
+INDEX (revoked_at)
+
+-- Achievements
+INDEX (user_id)
+INDEX (achievement_id)
+
+-- Certificates
+INDEX (user_id)
+
+-- Showcase Projects
+INDEX (user_id)
+
+-- Step Purchase Requests
+INDEX (user_id)
+INDEX (status)
+
+-- User Step Progress
+PRIMARY KEY (user_id, step_id)
+
+-- Project Submissions
+INDEX (user_id, step_id)
+INDEX (status)
+INDEX (user_id, step_id, is_active)
+
+-- Conference Submissions
+INDEX (user_id, step_id)
+INDEX (status)
+INDEX (user_id, step_id, is_active)
+
+-- Conference Audios
+INDEX (conference_id)
+
+-- Conference Issues
+INDEX (conference_id)
+
+-- Conference Issue Images
+INDEX (issue_id)
+```
+
+نکته: در صورت استفاده از MySQL، برای تضمین یک ارسال فعال، می‌توان از Generated Column و Unique Index شرطی یا Transaction با Lock استفاده کرد. پیاده‌سازی نهایی باید با نسخه دیتابیس هماهنگ باشد.
+
+## 10.1. محاسبه آمار دوره‌ها
+
+دو مقدار زیر نباید به شکل ستون فیزیکی در users ذخیره شوند:
+
+```text
+coursesCount
+completedCourses
+```
+
+این مقادیر از جدول `user_courses` محاسبه شوند.
+
+نمونه:
+
+```sql
+SELECT
+    COUNT(*) AS coursesCount,
+    SUM(status = 'completed') AS completedCourses
+FROM user_courses
+WHERE user_id = ?;
+```
+
+در صورت نیاز به بهینه‌سازی، آمار می‌تواند در یک Query همراه با اطلاعات پروفایل دریافت شود.
+
+---
+
+# 11. روابط نهایی جداول
+
+ساختار کلی دیتابیس پیشنهادی:
+
+```text
+AUTH
+│
+├── users
+│   ├── user_sessions
+│   ├── password_reset_tokens
+│   ├── user_profiles
+│   ├── account_tokens
+│   ├── user_xp_transactions
+│   ├── user_achievements
+│   ├── user_certificates
+│   ├── user_showcase_projects
+│   └── step_purchase_requests
+│
+LEARNING STRUCTURE
+│
+├── paths
+│   ├── path_images
+│   └── courses
+│
+├── courses
+│   ├── course_images
+│   ├── course_paths
+│   └── course_steps
+│       ├── step_videos
+│       ├── step_researches
+│       └── step_conferences
+│
+USER LEARNING
+│
+├── user_courses
+├── user_step_progress
+├── project_submissions
+├── conference_submissions
+│   ├── conference_audios
+│   └── conference_issues
+│       └── conference_issue_images
+│
+PROFILE
+│
+├── achievement_definitions
+├── user_achievements
+├── certificate_types
+└── user_certificates
+```
+
+نکته: ساختار اصلی Path، Course، Course Steps و جداول مرتبط باید ابتدا با `backend.txt` تطبیق داده شود. این سند جایگزین ساختار آموزشی قبلی نیست؛ بلکه بخش‌های کاربر و تعاملات آموزشی را تکمیل می‌کند.
+
+---
+
+# 12. Migration و Seed
+
+قبل از پیاده‌سازی APIها، Migrationهای دیتابیس باید به ترتیب و با امکان Rollback آماده شوند.
+
+ترتیب پیشنهادی:
+
+1. توسعه جدول users
+2. ایجاد user_profiles
+3. ایجاد account_tokens
+4. ایجاد achievement_definitions و user_achievements
+5. ایجاد certificate_types و user_certificates
+6. ایجاد user_showcase_projects
+7. ایجاد step_purchase_requests
+8. توسعه user_step_progress
+9. توسعه course_steps
+10. ایجاد project_submissions
+11. ایجاد conference_submissions
+12. ایجاد conference_audios
+13. ایجاد conference_issues
+14. ایجاد conference_issue_images
+15. ایجاد user_xp_transactions
+
+مهاجرت `user_step_progress` باید جداگانه، همراه با Backup و تست انجام شود.
+
+Seed اولیه:
+
+- Achievement Definitions از `MOCK_PROFILE`
+- Certificate Types از `MOCK_PROFILE`
+- اطلاعات اولیه لازم برای نمایش فرانت‌اند
+
+Seed نباید باعث ایجاد داده تکراری شود و بهتر است بر اساس کلیدهای یکتا و به صورت Idempotent اجرا شود.
+
+---
+
+# 13. الزامات سازگاری با فرانت‌اند
+
+تمام پاسخ‌های API باید با ساختار TypeScript مورد انتظار فرانت‌اند هماهنگ باشند.
+
+قوانین مهم:
+
+1. نام فیلدهای API به صورت camelCase باشد.
+2. نام ستون‌های دیتابیس می‌تواند snake_case باشد.
+3. تبدیل بین این دو در لایه Service یا DTO انجام شود.
+4. تاریخ‌ها با فرمت ISO 8601 و همراه Timezone ارسال شوند.
+5. آرایه tags به شکل آرایه String برگردد.
+6. حجم فایل‌ها Number و بر حسب Byte باشد.
+7. مدت زمان‌ها Number و بر حسب Seconds باشد.
+8. اطلاعات بررسی کنفرانس در وضعیت pending برابر NULL باشد.
+9. اطلاعات بررسی پروژه در وضعیت review برابر NULL باشد.
+10. خطاها با HTTP Status مناسب برگردانده شوند.
+11. Pagination در Endpointهای لیستی اجباری باشد.
+12. فیلدهای خصوصی نباید در API عمومی نمایش داده شوند.
+
+---
+
+# 14. مواردی که قبل از پیاده‌سازی باید تعیین تکلیف شوند
+
+موارد زیر نیازمند هماهنگی با فرانت‌اند و بررسی `backend.txt` هستند:
+
+| موضوع | تصمیم موردنیاز |
+|---|---|
+| username | محدودیت نهایی ۱۲ یا ۲۴ کاراکتر |
+| status | رفتار دقیق inactive در برابر banned |
+| XP | مقدار پاداش هر رویداد |
+| Level | فرمول ارتقای سطح |
+| step_balance | تعریف دقیق موجودی و نحوه مصرف آن |
+| Study Desk | شرایط اضافه و حذف استپ |
+| Project Submission | فرمت‌ها و محدودیت حجم فایل |
+| Conference | فرمت و محدودیت حجم فایل صوتی |
+| Resubmission | سیاست ارسال مجدد پس از رد |
+| Certificates | ارتباط دقیق هر مسیر با نوع مدرک |
+| Achievements | شرایط و فرمول دریافت دستاوردها |
+| Profile | عمومی یا خصوصی بودن بخش‌های مختلف |
+| Storage | محل ذخیره فایل‌ها و سیاست دسترسی |
+| Deletion | سیاست نگهداری اطلاعات بعد از حذف کاربر |
+
+همچنین چند نکته فنی باید در طراحی نهایی رعایت شوند:
+
+- وضعیت `inactive` و `banned` نباید بدون تعریف رفتار، یکسان در نظر گرفته شوند.
+- برای پروژه‌ها، `review` و `rejected` باید دقیقاً با وضعیت‌های UI تطبیق داشته باشند.
+- برای کنفرانس‌ها، `pending` با وضعیت پروژه‌ها یعنی `review` معادل مفهومی دارد، اما نباید نام آن‌ها بدون دلیل تغییر کند.
+- رابطه Course و Path و نحوه اتصال Course Steps باید از ساختار اصلی دیتابیس استخراج شود.
+- وضعیت تکمیل استپ باید با تمام الزامات آن استپ محاسبه شود.
+- برای ارسال مجدد، تاریخچه ارسال‌های قبلی نباید از بین برود.
+- تغییر موجودی استپ، XP و Level باید قابل پیگیری و قابل حسابرسی باشد.
+
+---
+
+# 15. اولویت‌بندی اجرای بک‌اند
+
+برای جلوگیری از توسعه نامنظم، ترتیب پیشنهادی پیاده‌سازی به این صورت است:
+
+### Phase 1 — User & Profile
+- توسعه users
+- user_profiles
+- دریافت و ویرایش پروفایل
+- آپلود آواتار و بنر
+- پروژه‌های نمایشی
+- دستاوردها و گواهینامه‌ها
+
+### Phase 2 — Study Desk
+- توسعه user_step_progress
+- توسعه course_steps
+- مدیریت استپ‌های میز مطالعه
+- ثبت و دریافت پیشرفت
+
+### Phase 3 — Project Submission
+- ارسال پروژه
+- ذخیره فایل
+- مشاهده وضعیت
+- بررسی پروژه توسط ادمین
+- ارسال مجدد
+
+### Phase 4 — Conference Submission
+- ارسال کنفرانس
+- مدیریت فایل‌های صوتی
+- بررسی کنفرانس
+- ثبت نمره
+- ثبت ایرادها و تصاویر
+- ارسال مجدد
+
+### Phase 5 — Admin & Account Management
+- مدیریت کاربران
+- تغییر وضعیت حساب
+- درخواست ارتقای استپ
+- توکن اتصال حساب
+- مدیریت XP و Level
+
+### Phase 6 — Integration & Testing
+- تست تمام Endpointها
+- تست مجوزهای دسترسی
+- تست آپلود فایل
+- تست Migrationها
+- تست Transactionها
+- تست سازگاری TypeScript
+- تست ارتباط کامل فرانت‌اند و بک‌اند
+
+---
+
+# 16. معیار تحویل نهایی
+
+پیاده‌سازی زمانی کامل محسوب می‌شود که:
+
+- تمام جداول و روابط تعریف‌شده ایجاد شده باشند.
+- Migrationها بدون از دست رفتن داده اجرا شوند.
+- APIهای پروفایل با فرانت‌اند کار کنند.
+- پروژه‌های نمایشی قابل مدیریت باشند.
+- Study Desk اطلاعات واقعی دیتابیس را نمایش دهد.
+- ارسال پروژه و کنفرانس کار کند.
+- ادمین بتواند پروژه و کنفرانس را بررسی کند.
+- کاربر نتیجه بررسی و بازخورد را مشاهده کند.
+- دستاوردها و گواهینامه‌ها به درستی صادر شوند.
+- XP و Level فقط از رویدادهای معتبر تغییر کنند.
+- توکن‌های اتصال به صورت امن مدیریت شوند.
+- هیچ اطلاعات حساس در APIها افشا نشود.
+- تمام عملیات حساس دارای Transaction و کنترل دسترسی مناسب باشند.
+- تست‌های اصلی Backend موفق باشند.
+
+---
+
+# دستور نهایی به توسعه‌دهنده Backend
+
+لطفاً پیش از شروع پیاده‌سازی، کل این مستند را با `backend.txt` و ساختار فعلی Frontend بررسی کن.
+
+این مستند مبنای نیازمندی‌های Backend برای بخش‌های Profile، Study Desk، Project Submissions و Conference Submissions است.
+
+انتظار می‌رود خروجی کار فقط ایجاد چند Endpoint ساده نباشد؛ بلکه یک ساختار اصولی، توسعه‌پذیر، امن و قابل نگهداری شامل موارد زیر باشد:
+
+- طراحی صحیح دیتابیس
+- Migrationهای قابل مدیریت
+- روابط و Constraintهای معتبر
+- Service Layer و Validation
+- APIهای مستند و یکپارچه
+- مدیریت فایل‌ها
+- کنترل دسترسی
+- Transaction و مدیریت خطا
+- تست و مستندات فنی
+
+**مهم‌ترین اصل: ابتدا نیازمندی‌ها و تناقض‌ها را بررسی کن، سپس طراحی دیتابیس را نهایی کن و بعد وارد پیاده‌سازی شو.**
+
+در صورت وجود هرگونه ابهام در رفتار فرانت‌اند، پیش از تصمیم‌گیری با توسعه‌دهنده فرانت‌اند هماهنگ کن.
+
+هدف نهایی، یک Backend واقعی و قابل استفاده در محیط Production برای Click University است؛ نه صرفاً پیاده‌سازی Mock APIها.
+
+
+ی توضیحم خودم اضاهف کنم که هر کاربر باید کنفرانس داشته باشه پروژه داشته باشه
+بعد هر کنفرانسش باید تایید و رد شدنش ی جا تو دیتابیس براش باشه
+وقتی رد شد ی جا باشه ی متنی نوشته بشه براش
+بعد ما چند تا ادمنی خواهیم داشت
+هر ادمین مخصوص تایید و رد باید کنن 
+که اینم باید ی جا سیو بشه برا هر پروژه و هر کنفرانس.
+

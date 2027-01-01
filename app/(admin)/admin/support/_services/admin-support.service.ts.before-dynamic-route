@@ -1,0 +1,233 @@
+import type {
+  AdminSupportConversation,
+  SupportChatFilter,
+} from "../_types/admin-support.types";
+
+const STORAGE_KEY = "click-university:admin-support:v1";
+
+const createDate = (minutesAgo: number) =>
+  new Date(Date.now() - minutesAgo * 60_000).toISOString();
+
+const createSeed = (): AdminSupportConversation[] => [
+  {
+    id: "chat-1",
+    user: { id: "user-1", name: "علی رضایی", username: "ali_rezaei" },
+    messages: [
+      {
+        id: "1",
+        text: "سلام، وقت بخیر. برای دوره‌ای که خریداری کردم مشکلی پیش اومده.",
+        sender: "user",
+        createdAt: createDate(42),
+      },
+      {
+        id: "2",
+        text: "سلام، وقت شما هم بخیر. حتماً، مشکل رو توضیح بدید تا بررسی کنیم.",
+        sender: "support",
+        createdAt: createDate(38),
+      },
+      {
+        id: "3",
+        text: "ویدیوهای جلسه سوم برام نمایش داده نمی‌شن.",
+        sender: "user",
+        createdAt: createDate(4),
+      },
+    ],
+    lastMessage: "ویدیوهای جلسه سوم برام نمایش داده نمی‌شن.",
+    lastMessageAt: createDate(4),
+    unreadCount: 2,
+  },
+  {
+    id: "chat-2",
+    user: { id: "user-2", name: "سارا محمدی", username: "sara_m" },
+    messages: [
+      {
+        id: "4",
+        text: "سلام، چطور می‌تونم گواهی پایان دوره رو دریافت کنم؟",
+        sender: "user",
+        createdAt: createDate(18),
+      },
+    ],
+    lastMessage: "سلام، چطور می‌تونم گواهی پایان دوره رو دریافت کنم؟",
+    lastMessageAt: createDate(18),
+    unreadCount: 1,
+  },
+  {
+    id: "chat-3",
+    user: { id: "user-3", name: "محمد احمدی", username: "mohammad_dev" },
+    messages: [
+      {
+        id: "5",
+        text: "ممنون از راهنمایی‌تون، مشکلم حل شد.",
+        sender: "user",
+        createdAt: createDate(75),
+      },
+      {
+        id: "6",
+        text: "خواهش می‌کنم، موفق باشید.",
+        sender: "support",
+        createdAt: createDate(70),
+      },
+      {
+        id: "9",
+        text: "سلام، برای دسترسی به دوره یک سؤال داشتم.",
+        sender: "user",
+        createdAt: createDate(8),
+      },
+      {
+        id: "10",
+        text: "بعضی از ویدیوهای دوره برای من باز نمی‌شن.",
+        sender: "user",
+        createdAt: createDate(5),
+      },
+      {
+        id: "11",
+        text: "ممنون می‌شم این مشکل رو بررسی کنید.",
+        sender: "user",
+        createdAt: createDate(2),
+      },
+    ],
+    lastMessage: "ممنون می‌شم این مشکل رو بررسی کنید.",
+    lastMessageAt: createDate(2),
+    unreadCount: 3,
+  },
+  {
+    id: "chat-4",
+    user: { id: "user-4", name: "امیر کریمی", username: "amir_karimi" },
+    messages: [
+      {
+        id: "7",
+        text: "برای ورود به حساب کاربری با خطا مواجه می‌شم.",
+        sender: "user",
+        createdAt: createDate(130),
+      },
+    ],
+    lastMessage: "برای ورود به حساب کاربری با خطا مواجه می‌شم.",
+    lastMessageAt: createDate(130),
+    unreadCount: 0,
+  },
+  {
+    id: "chat-5",
+    user: { id: "user-5", name: "نگار حسینی", username: "negar_h" },
+    messages: [
+      {
+        id: "8",
+        text: "امکان تغییر شماره موبایل حساب وجود داره؟",
+        sender: "user",
+        createdAt: createDate(240),
+      },
+    ],
+    lastMessage: "امکان تغییر شماره موبایل حساب وجود داره؟",
+    lastMessageAt: createDate(240),
+    unreadCount: 3,
+  },
+];
+
+const readStore = (): AdminSupportConversation[] => {
+  if (typeof window === "undefined") return createSeed();
+
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return createSeed();
+
+    const parsed = JSON.parse(stored);
+    return Array.isArray(parsed) ? parsed : createSeed();
+  } catch {
+    return createSeed();
+  }
+};
+
+const writeStore = (conversations: AdminSupportConversation[]) => {
+  if (typeof window === "undefined") return;
+
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
+  } catch (error) {
+    console.error("Could not save support conversations:", error);
+  }
+};
+
+const sortConversations = (items: AdminSupportConversation[]) =>
+  [...items].sort(
+    (a, b) =>
+      new Date(b.lastMessageAt).getTime() -
+      new Date(a.lastMessageAt).getTime(),
+  );
+
+export const adminSupportService = {
+  async getConversations(
+    filter: SupportChatFilter = "all",
+    query = "",
+  ) {
+    const normalizedQuery = query.trim().toLowerCase();
+
+    return sortConversations(readStore()).filter((conversation) => {
+      const matchesFilter =
+        filter === "all" || conversation.unreadCount > 0;
+
+      const searchableText = [
+        conversation.user.name,
+        conversation.user.username,
+        conversation.lastMessage,
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return (
+        matchesFilter &&
+        (!normalizedQuery || searchableText.includes(normalizedQuery))
+      );
+    });
+  },
+
+  async getConversation(id: string) {
+    return readStore().find((conversation) => conversation.id === id) ?? null;
+  },
+
+  async getCounts() {
+    const conversations = readStore();
+
+    return {
+      all: conversations.length,
+      unread: conversations.filter((item) => item.unreadCount > 0).length,
+    };
+  },
+
+  async markAsRead(id: string) {
+    const conversations = readStore().map((conversation) =>
+      conversation.id === id
+        ? { ...conversation, unreadCount: 0 }
+        : conversation,
+    );
+
+    writeStore(conversations);
+    return conversations.find((item) => item.id === id) ?? null;
+  },
+
+  async sendMessage(id: string, text: string) {
+    const cleanText = text.trim();
+    if (!cleanText) return null;
+
+    const conversations = readStore();
+    const index = conversations.findIndex((item) => item.id === id);
+
+    if (index === -1) return null;
+
+    const message = {
+      id: crypto.randomUUID(),
+      text: cleanText,
+      sender: "support" as const,
+      createdAt: new Date().toISOString(),
+    };
+
+    conversations[index] = {
+      ...conversations[index],
+      messages: [...conversations[index].messages, message],
+      lastMessage: cleanText,
+      lastMessageAt: message.createdAt,
+      unreadCount: 0,
+    };
+
+    writeStore(conversations);
+    return conversations[index];
+  },
+};

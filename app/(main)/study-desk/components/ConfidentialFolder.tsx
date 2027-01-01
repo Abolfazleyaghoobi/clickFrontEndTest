@@ -1,0 +1,745 @@
+"use client";
+
+import React, { forwardRef, useEffect, useRef, useState } from "react";
+
+export type DrawerMotionPhase =
+  | "tucked"
+  | "extracting"
+  | "landing"
+  | "revealed"
+  | "unflipping"
+  | "aligning_side"
+  | "sliding_in";
+
+export interface ConfidentialFolderProps extends React.HTMLAttributes<HTMLDivElement> {
+  title?: string;
+  subtitle?: string;
+  badge?: string;
+  message?: string;
+  punchline?: string;
+  cover?: React.ReactNode;
+  letterFront?: React.ReactNode;
+  letterBack?: React.ReactNode;
+  stage?: boolean;
+  width?: number;
+  height?: number;
+  letterZIndex?: number;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  paper?: string;
+}
+
+const SLEEVE = "#0b0f18";
+const PAPER = "#f8fafc";
+const RULE = "rgb(37 99 235 / 0.12)";
+const STAGE = "#050505";
+
+const BASE_W = 320;
+const BASE_H = 400;
+
+const LETTER_W = 282 / BASE_W;
+const LETTER_H = 354 / BASE_H;
+
+const LETTER_INSET_X = (BASE_W - 282) / 2 / BASE_W;
+
+const LETTER_INSET_Y = (BASE_H - 354) / 2 / BASE_H;
+
+const TUCK_PCT = (44 / 282) * 100;
+const HOVER_PCT = (66 / 282) * 100;
+const EXTRACT_PCT = (330 / 282) * 100;
+
+const ORBIT_CX = 160;
+const ORBIT_CY = 176;
+const ORBIT_RX = 108;
+const ORBIT_RY = 44;
+
+const ORBIT_ROTS = [0, 26, 52, 78, 104, 130, 156];
+
+const ORBIT_NODES: {
+  deg: number;
+  r: 1 | 2;
+}[][] = [
+  [
+    { deg: 8, r: 2 },
+    { deg: 41, r: 1 },
+    { deg: 54, r: 2 },
+    { deg: 203, r: 1 },
+  ],
+  [
+    { deg: 67, r: 2 },
+    { deg: 188, r: 1 },
+    { deg: 301, r: 2 },
+  ],
+  [
+    { deg: 14, r: 1 },
+    { deg: 22, r: 2 },
+    { deg: 119, r: 1 },
+    { deg: 246, r: 2 },
+    { deg: 338, r: 1 },
+  ],
+  [
+    { deg: 96, r: 2 },
+    { deg: 271, r: 1 },
+  ],
+  [
+    { deg: 33, r: 1 },
+    { deg: 148, r: 2 },
+    { deg: 161, r: 1 },
+    { deg: 284, r: 2 },
+  ],
+  [
+    { deg: 77, r: 1 },
+    { deg: 215, r: 2 },
+    { deg: 352, r: 1 },
+  ],
+  [
+    { deg: 5, r: 2 },
+    { deg: 128, r: 1 },
+    { deg: 174, r: 2 },
+    { deg: 319, r: 1 },
+  ],
+];
+
+function cardTransform(phase: DrawerMotionPhase, hovered: boolean) {
+  if (phase === "tucked") {
+    return hovered
+      ? `translate3d(${HOVER_PCT}%, 0px, 2px) scale(0.97) rotate(0deg) rotateY(0deg)`
+      : `translate3d(${TUCK_PCT}%, 0px, 2px) scale(0.96) rotate(0deg) rotateY(0deg)`;
+  }
+
+  if (phase === "extracting") {
+    return `translate3d(${EXTRACT_PCT}%, -2px, 4px) scale(1) rotate(1deg) rotateY(0deg)`;
+  }
+
+  if (phase === "landing") {
+    return "translate3d(0px, -2px, 36px) scale(1.05) rotate(0deg) rotateY(0deg)";
+  }
+
+  if (phase === "revealed") {
+    return "translate3d(0px, -2px, 36px) scale(1.05) rotate(-4deg) rotateY(180deg)";
+  }
+
+  if (phase === "unflipping") {
+    return "translate3d(0px, -2px, 36px) scale(1.05) rotate(0deg) rotateY(0deg)";
+  }
+
+  if (phase === "aligning_side") {
+    return `translate3d(${EXTRACT_PCT}%, -2px, 4px) scale(1) rotate(0deg) rotateY(0deg)`;
+  }
+
+  if (phase === "sliding_in") {
+    return `translate3d(${TUCK_PCT}%, 0px, 2px) scale(0.96) rotate(0deg) rotateY(0deg)`;
+  }
+
+  return `translate3d(${TUCK_PCT}%, 0, 2px)`;
+}
+
+function cardTransition(phase: DrawerMotionPhase, reduced: boolean) {
+  if (reduced) return "none";
+
+  if (phase === "revealed") {
+    return "transform 0.65s cubic-bezier(0.34, 1.35, 0.64, 1), box-shadow 0.65s ease";
+  }
+
+  if (phase === "unflipping") {
+    return "transform 0.52s cubic-bezier(0.34, 1.25, 0.64, 1), box-shadow 0.52s ease";
+  }
+
+  if (phase === "aligning_side") {
+    return "transform 0.35s cubic-bezier(0.2, 0.85, 0.35, 1.15)";
+  }
+
+  if (phase === "extracting") {
+    return "transform 0.42s cubic-bezier(0.2, 0.85, 0.35, 1.15)";
+  }
+
+  if (phase === "landing") {
+    return "transform 0.38s cubic-bezier(0.2, 0.9, 0.35, 1.1)";
+  }
+
+  if (phase === "sliding_in") {
+    return "transform 0.42s cubic-bezier(0.2, 0.85, 0.35, 1.15)";
+  }
+
+  return "transform 0.35s cubic-bezier(0.34, 1.3, 0.64, 1)";
+}
+
+function OrbitGraphic() {
+  return (
+    <svg
+      viewBox="0 0 320 400"
+      className="pointer-events-none absolute inset-0 h-full w-full select-none text-[#2563eb]/20"
+      aria-hidden
+    >
+      {ORBIT_ROTS.map((rot, index) => (
+        <g
+          key={`${rot}-${index}`}
+          transform={`rotate(${rot} ${ORBIT_CX} ${ORBIT_CY})`}
+        >
+          <ellipse
+            cx={ORBIT_CX}
+            cy={ORBIT_CY}
+            rx={ORBIT_RX}
+            ry={ORBIT_RY}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1"
+          />
+
+          {ORBIT_NODES[index]?.map((node, nodeIndex) => {
+            const angle = (node.deg * Math.PI) / 180;
+
+            return (
+              <circle
+                key={`${node.deg}-${nodeIndex}`}
+                cx={Math.round(ORBIT_CX + ORBIT_RX * Math.cos(angle))}
+                cy={Math.round(ORBIT_CY + ORBIT_RY * Math.sin(angle))}
+                r={node.r}
+                fill="currentColor"
+              />
+            );
+          })}
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+export const ConfidentialFolder = forwardRef<
+  HTMLDivElement,
+  ConfidentialFolderProps
+>(
+  (
+    {
+      title = "میز مطالعه",
+      subtitle = "مرکز یادگیری و پیشرفت شما",
+      badge = "CLICK UNIVERSITY",
+      message = "تمرین‌ها، پروژه‌ها، ایرادها و وضعیت یادگیریت را از یکجا مدیریت کن.",
+      punchline = "هر تمرین، یک قدم به مهارت واقعی نزدیک‌ترت می‌کند.",
+      cover,
+      letterFront,
+      letterBack,
+      stage = true,
+      width = BASE_W,
+      height = BASE_H,
+      letterZIndex = 999,
+      open: controlledOpen,
+      defaultOpen = false,
+      onOpenChange,
+      paper = PAPER,
+      className,
+      ...props
+    },
+    ref,
+  ) => {
+    const [phase, setPhase] = useState<DrawerMotionPhase>(
+      defaultOpen ? "revealed" : "tucked",
+    );
+
+    const [hovered, setHovered] = useState(false);
+
+    const [mouse, setMouse] = useState({
+      x: 0,
+      y: 0,
+    });
+
+    const [canHover, setCanHover] = useState(false);
+
+    const [reduced, setReduced] = useState(false);
+
+    const wrapRef = useRef<HTMLDivElement>(null);
+
+    const timerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      const hoverMq = window.matchMedia("(hover: hover) and (pointer: fine)");
+
+      const motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      const sync = () => {
+        setCanHover(hoverMq.matches);
+        setReduced(motionMq.matches);
+      };
+
+      sync();
+
+      hoverMq.addEventListener("change", sync);
+
+      motionMq.addEventListener("change", sync);
+
+      return () => {
+        hoverMq.removeEventListener("change", sync);
+
+        motionMq.removeEventListener("change", sync);
+      };
+    }, []);
+
+    useEffect(() => {
+      if (timerRef.current) {
+        window.clearTimeout(timerRef.current);
+      }
+
+      if (reduced) return;
+
+      const wait =
+        phase === "extracting"
+          ? 380
+          : phase === "landing"
+            ? 320
+            : phase === "unflipping"
+              ? 500
+              : phase === "aligning_side"
+                ? 320
+                : phase === "sliding_in"
+                  ? 420
+                  : 0;
+
+      if (!wait) return;
+
+      const next: DrawerMotionPhase =
+        phase === "extracting"
+          ? "landing"
+          : phase === "landing"
+            ? "revealed"
+            : phase === "unflipping"
+              ? "aligning_side"
+              : phase === "aligning_side"
+                ? "sliding_in"
+                : "tucked";
+
+      timerRef.current = window.setTimeout(() => {
+        setPhase(next);
+      }, wait);
+
+      return () => {
+        if (timerRef.current) {
+          window.clearTimeout(timerRef.current);
+        }
+      };
+    }, [phase, reduced]);
+
+    /*
+     * controlledOpen is handled without
+     * synchronously calling setState inside
+     * an effect.
+     */
+    const displayPhase: DrawerMotionPhase =
+      controlledOpen === undefined
+        ? phase
+        : controlledOpen
+          ? phase === "tucked"
+            ? reduced
+              ? "revealed"
+              : "extracting"
+            : phase
+          : phase === "revealed"
+            ? reduced
+              ? "tucked"
+              : "unflipping"
+            : phase;
+
+    const busy = displayPhase !== "tucked" && displayPhase !== "revealed";
+
+    const onToggle = (event: React.MouseEvent | React.KeyboardEvent) => {
+      event.stopPropagation();
+
+      if (busy) return;
+
+      if (displayPhase === "tucked") {
+        setPhase(reduced ? "revealed" : "extracting");
+
+        onOpenChange?.(true);
+        return;
+      }
+
+      if (displayPhase === "revealed") {
+        setPhase(reduced ? "tucked" : "unflipping");
+
+        onOpenChange?.(false);
+      }
+    };
+
+    const onKeyDown = (event: React.KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onToggle(event);
+      }
+    };
+
+    const onMove = (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!wrapRef.current || !canHover || reduced) {
+        return;
+      }
+
+      const rect = wrapRef.current.getBoundingClientRect();
+
+      setMouse({
+        x: (event.clientX - rect.left) / rect.width - 0.5,
+        y: (event.clientY - rect.top) / rect.height - 0.5,
+      });
+    };
+
+    const inFront =
+      displayPhase === "landing" ||
+      displayPhase === "revealed" ||
+      displayPhase === "unflipping" ||
+      displayPhase === "aligning_side";
+
+    const tiltX = canHover && hovered && !reduced ? -mouse.y * 12 : 0;
+
+    const tiltY = canHover && hovered && !reduced ? mouse.x * 12 : 0;
+
+    const lift = canHover && hovered && displayPhase === "tucked" && !reduced;
+
+    const sx = width / BASE_W;
+
+    const cut = `radial-gradient(circle ${18 * sx}px at 100% 50%, transparent ${
+      16.5 * sx
+    }px, #000 ${17.5 * sx}px)`;
+
+    return (
+      <div
+        ref={ref}
+        className={[
+          "relative flex flex-col items-center justify-center",
+          "font-sans font-synthesis-none antialiased",
+          stage && "h-full min-h-[560px] w-full px-8 py-16",
+          className,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        style={stage ? { background: STAGE } : undefined}
+        {...props}
+      >
+        <div
+          ref={wrapRef}
+          className="relative max-w-full cursor-pointer overflow-visible touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500/70"
+          style={{
+            width,
+            aspectRatio: `${width} / ${height}`,
+            perspective: "2000px",
+            transformStyle: "preserve-3d",
+            transform: `rotateX(${tiltX}deg) rotateY(${tiltY}deg) translateY(${
+              lift ? -4 : 0
+            }px)`,
+            zIndex: inFront ? letterZIndex : undefined,
+            transition: reduced
+              ? "none"
+              : "transform 150ms cubic-bezier(0.32, 0.72, 0, 1)",
+          }}
+          onClick={onToggle}
+          onKeyDown={onKeyDown}
+          onMouseMove={onMove}
+          onMouseEnter={() => setHovered(true)}
+          onMouseLeave={() => {
+            setHovered(false);
+
+            setMouse({
+              x: 0,
+              y: 0,
+            });
+          }}
+          role="button"
+          tabIndex={0}
+          aria-expanded={displayPhase === "revealed"}
+          aria-label={`${title} folder. ${
+            displayPhase === "revealed" ? "Close" : "Open"
+          } the letter.`}
+        >
+          {/* Folder sleeve */}
+          <div
+            className="absolute inset-0 overflow-hidden rounded-[22px]"
+            style={{
+              background: SLEEVE,
+              boxShadow: inFront
+                ? "0 0 0 1px rgb(37 99 235 / 0.18), 0 28px 56px -16px rgb(0 0 0 / 0.6)"
+                : hovered
+                  ? "0 0 0 1px rgb(37 99 235 / 0.2), 0 22px 44px -14px rgb(0 0 0 / 0.52)"
+                  : "0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 32px -12px rgb(0 0 0 / 0.45)",
+              transform: "translate3d(0, 0, 0px)",
+              zIndex: 1,
+              transition: reduced ? "none" : "box-shadow 150ms ease-out",
+            }}
+          />
+
+          {/* Letter */}
+          <div
+            className="absolute rounded-[18px]"
+            style={{
+              width: `${LETTER_W * 100}%`,
+              height: `${LETTER_H * 100}%`,
+              left: `${LETTER_INSET_X * 100}%`,
+              top: `${LETTER_INSET_Y * 100}%`,
+              transform: cardTransform(displayPhase, hovered && canHover),
+              transformStyle: "preserve-3d",
+              zIndex: inFront ? letterZIndex : 3,
+              transition: cardTransition(displayPhase, reduced),
+              boxShadow: inFront
+                ? "0 0 0 1px rgb(37 99 235 / 0.08), 0 24px 48px -12px rgb(0 0 0 / 0.4)"
+                : "0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.08)",
+              background: paper,
+            }}
+          >
+            {/* Letter front */}
+            <div
+              className="absolute inset-0 overflow-hidden rounded-[18px]"
+              style={{
+                backfaceVisibility: "hidden",
+                WebkitBackfaceVisibility: "hidden",
+                transform: "rotateY(0deg) translateZ(1px)",
+                background: paper,
+              }}
+            >
+              {letterFront ?? (
+                <div className="flex h-full flex-col px-6 py-6">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 overflow-hidden rounded-xl border border-blue-600/15">
+                      <img
+                        src="/logo.jpg"
+                        alt="Click University"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+
+                    <div>
+                      <p className="font-sans text-[13px] font-semibold tracking-[-0.02em] text-slate-800">
+                        Click University
+                      </p>
+
+                      <p className="mt-0.5 font-mono text-[8px] uppercase tracking-[0.14em] text-blue-600">
+                        Study Desk
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className="my-5 h-px"
+                    style={{
+                      background: RULE,
+                    }}
+                  />
+
+                  <div>
+                    <p className="font-sans text-[17px] font-semibold leading-tight tracking-[-0.025em] text-slate-900">
+                      میز مطالعه
+                    </p>
+
+                    <p className="mt-2 font-sans text-[11px] leading-[1.7] text-slate-500">
+                      مرکز تمرین، پروژه و بررسی مسیر یادگیری.
+                    </p>
+                  </div>
+
+                  <div className="mt-5 space-y-2">
+                    <div className="flex items-center justify-between rounded-xl border border-blue-600/10 bg-blue-600/[0.035] px-3 py-2.5">
+                      <span className="font-sans text-[10px] text-slate-500">
+                        وضعیت یادگیری
+                      </span>
+
+                      <span className="flex items-center gap-1.5 font-sans text-[10px] font-medium text-blue-600">
+                        <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                        در حال یادگیری
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2.5">
+                      <span className="font-sans text-[10px] text-slate-500">
+                        پروژه‌ها
+                      </span>
+
+                      <span className="font-sans text-[10px] font-medium text-slate-700">
+                        قابل ارسال
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2.5">
+                      <span className="font-sans text-[10px] text-slate-500">
+                        بازخورد
+                      </span>
+
+                      <span className="font-sans text-[10px] font-medium text-slate-700">
+                        آماده بررسی
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-auto">
+                    <div
+                      className="mb-3 h-px"
+                      style={{
+                        background: RULE,
+                      }}
+                    />
+
+                    <p className="font-mono text-[8px] font-medium uppercase tracking-[0.14em] text-blue-600">
+                      {badge}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Letter back */}
+            <div
+              className="absolute inset-0 overflow-hidden rounded-[18px]"
+              style={{
+                backfaceVisibility: "hidden",
+                WebkitBackfaceVisibility: "hidden",
+                transform: "rotateY(180deg) translateZ(1px)",
+                background: paper,
+              }}
+            >
+              {letterBack ?? (
+                <div className="flex h-full flex-col px-6 py-6">
+                  <div
+                    className="flex items-center justify-between gap-3 border-b pb-4"
+                    style={{
+                      borderColor: RULE,
+                    }}
+                  >
+                    <div>
+                      <p className="font-mono text-[8px] uppercase tracking-[0.16em] text-blue-600">
+                        Click University
+                      </p>
+
+                      <p className="mt-1.5 font-sans text-[16px] font-semibold leading-tight tracking-[-0.025em] text-slate-900">
+                        میز مطالعه
+                      </p>
+                    </div>
+
+                    <span className="rounded-full border border-blue-600/10 bg-blue-600/[0.04] px-2.5 py-1 font-mono text-[8px] tracking-[0.06em] text-blue-600">
+                      ACTIVE
+                    </span>
+                  </div>
+
+                  <div className="my-auto">
+                    <p className="font-sans text-[14px] font-medium leading-[1.7] tracking-[-0.01em] text-slate-800">
+                      {message}
+                    </p>
+
+                    <div className="mt-5 space-y-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-blue-600/10 text-[8px] font-semibold text-blue-600">
+                          01
+                        </span>
+
+                        <span className="font-sans text-[10px] text-slate-500">
+                          تمرین‌های انتخاب‌شده
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-cyan-400/10 text-[8px] font-semibold text-cyan-600">
+                          02
+                        </span>
+
+                        <span className="font-sans text-[10px] text-slate-500">
+                          پروژه‌های ارسالی
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-blue-600/10 text-[8px] font-semibold text-blue-600">
+                          03
+                        </span>
+
+                        <span className="font-sans text-[10px] text-slate-500">
+                          ایرادها و بازخوردها
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-cyan-400/10 text-[8px] font-semibold text-cyan-600">
+                          04
+                        </span>
+
+                        <span className="font-sans text-[10px] text-slate-500">
+                          وضعیت کنفرانس‌ها
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="mt-5 font-sans text-[11px] leading-[1.65] text-slate-400">
+                      {punchline}
+                    </p>
+                  </div>
+
+                  <div
+                    className="border-t pt-3"
+                    style={{
+                      borderColor: RULE,
+                    }}
+                  >
+                    <p className="font-mono text-[8px] uppercase tracking-[0.12em] text-blue-600/70">
+                      Your learning workspace
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Folder cover */}
+          <div
+            className="pointer-events-none absolute inset-0 overflow-hidden rounded-[22px]"
+            style={{
+              background: SLEEVE,
+              transform: "translate3d(0, 0, 8px)",
+              zIndex: 10,
+              boxShadow:
+                "inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 -1px 0 rgb(37 99 235 / 0.08)",
+              WebkitMaskImage: cut,
+              maskImage: cut,
+            }}
+          >
+            {cover ?? (
+              <>
+                <OrbitGraphic />
+
+                <div className="relative flex h-full flex-col justify-between px-6 py-7">
+                  <div className="flex items-start justify-between">
+                    <div className="h-11 w-11 overflow-hidden rounded-xl border border-blue-500/20 shadow-[0_0_30px_rgb(37_99_235_/_0.12)]">
+                      <img
+                        src="/logo.jpg"
+                        alt="Click University"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+
+                    <span className="rounded-full border border-blue-500/20 bg-blue-500/5 px-3 py-1 font-mono text-[8px] uppercase tracking-[0.16em] text-blue-400">
+                      Study Desk
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="mb-3 h-px w-12 bg-gradient-to-r from-blue-500 to-cyan-400" />
+
+                    <h3 className="font-sans text-[22px] font-semibold leading-[1.12] tracking-[-0.03em] text-white">
+                      {title}
+                    </h3>
+
+                    <p className="mt-2 whitespace-nowrap font-sans text-[13px] leading-snug text-white/55">
+                      {subtitle}
+                    </p>
+
+                    <div className="mt-5 flex items-center gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-blue-500 shadow-[0_0_12px_rgb(37_99_235_/_0.8)]" />
+
+                      <span className="font-mono text-[8px] uppercase tracking-[0.14em] text-white/35">
+                        Your learning space
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  },
+);
+
+ConfidentialFolder.displayName = "ConfidentialFolder";
+
+export default ConfidentialFolder;
